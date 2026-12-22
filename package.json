@@ -1,0 +1,19 @@
+{
+  "name": "hang-to-la-tierlist",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "lunabox-plugin build",
+    "dev": "lunabox-plugin dev",
+    "doctor": "lunabox-plugin doctor --strict --market",
+    "pack": "lunabox-plugin pack --build --minify",
+    "release": "lunabox-plugin build --minify && lunabox-plugin pack"
+  },
+  "devDependencies": {
+    "esbuild": "^0.24.0",
+    "lunabox": "^1.1.0",
+    "typescript": "^5.7.0"
+  }
+}
