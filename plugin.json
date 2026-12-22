@@ -2,8 +2,12 @@
   "id": "hang-to-la-tierlist",
   "version": "0.1.0",
   "apiVersion": 1,
+  "engines": {
+    "lunabox": ">=2.2.0 <3"
+  },
   "main": "main.js",
   "icon": "assets/icon.svg",
+  "iconBg": "#18181B",
   "name": {
     "zh-CN": "从夯到拉排行榜",
     "zh-TW": "從夯到拉排行榜",
@@ -16,5 +20,9 @@
     "en-US": "Drag-and-drop Tier List ranking (Hang to La) for your game library with persistent storage.",
     "ja-JP": "ゲームライブラリをドラッグ＆ドロップでTierランキング化し、永続保存します。"
   },
-  "keywords": ["tierlist", "ranking", "library", "从夯到拉"]
+  "author": "kano321",
+  "homepage": "https://github.com/kano321/lunabox-hang-to-la-tierlist#readme",
+  "repository": "https://github.com/kano321/lunabox-hang-to-la-tierlist",
+  "license": "MIT",
+  "keywords": ["tierlist", "ranking", "library", "从夯到拉", "LunaBox"]
 }

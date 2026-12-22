@@ -3,6 +3,20 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "description": "LunaBox plugin: Hang-to-La Tier List with drag-and-drop ranking for your game library.",
+  "license": "MIT",
+  "author": "kano321",
+  "homepage": "https://github.com/kano321/lunabox-hang-to-la-tierlist#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/kano321/lunabox-hang-to-la-tierlist.git"
+  },
+  "bugs": {
+    "url": "https://github.com/kano321/lunabox-hang-to-la-tierlist/issues"
+  },
+  "engines": {
+    "node": ">=18"
+  },
   "scripts": {
     "typecheck": "tsc --noEmit",
     "build": "lunabox-plugin build",

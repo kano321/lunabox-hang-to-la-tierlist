@@ -4,6 +4,9 @@
 
 > A tier-list plugin for LunaBox that lets you rank your game library by dragging and dropping cards across customizable tiers.
 
+> 宿主项目：[Saramanda9988/LunaBox](https://github.com/Saramanda9988/LunaBox)（AGPL-3.0）  
+> 插件 SDK 文档：[docs/plugin-sdk.md](https://github.com/Saramanda9988/LunaBox/blob/main/docs/plugin-sdk.md) · 官方模板与示例：[LunaBox-plugins](https://github.com/Saramanda9988/LunaBox-plugins)
+
 ## 功能特性
 
 - **拖拽排名**：按住任意游戏卡片拖动，浮卡跟随光标移动，目标梯队高亮，松手即落入对应梯队与位置；也支持点击卡片后选择梯队快速评级。
@@ -24,8 +27,8 @@
 
 - Node.js 18+（建议使用 LTS 版本）
 - npm 9+
-- 已安装并可运行的 LunaBox 桌面端
-- 插件基于 LunaBox Plugin API 1，使用 `lunabox` 提供的 JSX 运行时与 SDK
+- 已安装并可运行的 LunaBox 桌面端 **2.2.0 及以上**（`plugin.json` 中声明 `engines.lunabox` 为 `>=2.2.0 <3`）
+- 插件基于 LunaBox Plugin API 1，使用 `lunabox` 1.1.x 提供的 JSX 运行时与 SDK
 
 ## 快速开始
 
@@ -56,18 +59,31 @@ npx lunabox-plugin ui stop
 | `npm run dev` | 连接本机 LunaBox 并加载开发预览 |
 | `npm run doctor` | 运行 `lunabox-plugin doctor --strict --market` 清单与市场规范检查 |
 | `npm run pack` | 构建并打包插件发布包 |
-| `npm run release` | 压缩构建并打包发布包 |
+| `npm run release` | 压缩构建并打包发布包，输出 `hang-to-la-tierlist-<version>.zip` |
+
+## 安装到 LunaBox
+
+普通用户：
+
+1. 在 [Releases](https://github.com/kano321/lunabox-hang-to-la-tierlist/releases) 下载 `hang-to-la-tierlist-<version>.zip`，或按上文执行 `npm install && npm run release` 在本地生成；
+2. 打开 LunaBox 的 **插件 → 我的插件**，选择从本地 ZIP 安装；
+3. 安装完成后在插件列表中启用「从夯到拉排行榜」，侧边栏会出现对应页面。
+
+开发者：在 LunaBox 的 **插件** 页面添加本目录为开发目录（或直接运行 `npm run dev`），修改源码会自动重新构建并刷新预览。
 
 ## 项目结构
 
 ```text
 .
-├── plugin.json              # LunaBox 插件清单（id、版本、入口、图标、多语言名称/描述）
-├── package.json             # 依赖与构建 / 开发脚本
+├── plugin.json              # LunaBox 插件清单（id、版本、engines、入口、图标、多语言名称/描述、作者与仓库信息）
+├── package.json             # 依赖、仓库元信息与构建 / 开发脚本
 ├── tsconfig.json            # TypeScript 配置（JSX 使用 lunabox 运行时）
 ├── assets/
 │   └── icon.svg             # 插件图标
 ├── locales/                 # 多语言文案（zh-CN / zh-TW / en-US / ja-JP）
+├── .github/workflows/
+│   ├── ci.yml               # Push / PR 时运行 typecheck、build 与 doctor
+│   └── release.yml          # 推送 v* 标签时打包 ZIP 并创建 GitHub Release
 └── src/
     ├── index.tsx            # 插件入口：注册侧边栏页面、详情页标签页与快速评级动作
     ├── TierBoardPage.tsx    # 主页面：工具栏、梯队行、待排池、弹窗、拖拽与导出逻辑
@@ -103,6 +119,21 @@ npx lunabox-plugin ui stop
 4. 在 Pull Request 中说明改动内容、测试方式与界面截图（如涉及 UI 调整）
 5. 一次 PR 尽量只聚焦一个功能或问题，便于审查与回滚
 
+提交 PR 后 GitHub Actions 会自动运行 `npm run typecheck`、`npm run build` 与 `npm run doctor`，请确保本地同样通过。
+
+### 发布新版本
+
+1. 同步修改 `plugin.json` 与 `package.json` 中的 `version`（遵循 SemVer）；
+2. 提交后打上同名标签并推送：`git tag v0.2.0 && git push origin v0.2.0`；
+3. `Release` 工作流会校验标签与版本一致，运行 `npm run release` 并把生成的 ZIP 附加到 GitHub Release。
+
+如需上架 LunaBox 插件市场（Umbra），可在此基础上使用 Umbra CLI 完成标识申请与版本提交；官方市场要求 `plugin.json` 中的 `icon` 指向 ZIP 内的 SVG / PNG / WebP 文件（本项目已满足）并声明 `engines.lunabox`。
+
+### 维护提示
+
+- 升级 `lunabox` SDK 时，请同步确认 `plugin.json` 中 `engines.lunabox` 的版本范围，并用 `npm exec --offline -- lunabox-plugin doctor --strict --market --host=<LunaBox 版本>` 检查兼容性。
+- 清单字段变更请参考[官方清单规范](https://github.com/Saramanda9988/LunaBox/blob/main/docs/plugin-sdk.md)，不要写入市场不接受的宿主内置图标名或未打包的图标路径。
+
 ### 适合上手的方向
 
 - 更多布局与主题：紧凑列表模式、自定义背景、暗色 / 亮色主题细节优化
@@ -113,4 +144,4 @@ npx lunabox-plugin ui stop
 
 ## 许可证
 
-本项目采用 [MIT License](./LICENSE) 开源。
+本项目采用 [MIT License](./LICENSE) 开源。宿主 [LunaBox](https://github.com/Saramanda9988/LunaBox) 及 `lunabox` SDK 采用 AGPL-3.0；本插件仅将 SDK 作为开发依赖引用（构建时保持 external、不打包进 `main.js`），与官方示例插件一致采用 MIT 协议。
