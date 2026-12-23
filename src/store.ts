@@ -115,6 +115,7 @@ export interface TierStore {
   setTierCount(count: number): void
   addTier(): void
   removeTier(tierId: string): void
+  moveTier(tierId: string, toIndex: number): void
   setHeaderSize(patch: Partial<TierHeaderSize>): void
   setTierHeaderSize(tierId: string, patch: Partial<TierHeaderSize>): void
   applyHeaderSizeToAll(): void
@@ -378,6 +379,21 @@ export function createStore(ctx: Context): TierStore {
       commit(draft => {
         const board = activeBoard(draft)
         if (board) dropTier(board, tierId)
+      })
+    },
+
+    moveTier(tierId, toIndex) {
+      const board = activeBoard(state)
+      if (!board || !Number.isInteger(toIndex) || toIndex < 0 || toIndex >= board.tiers.length) return
+      const fromIndex = board.tiers.findIndex(tier => tier.id === tierId)
+      if (fromIndex < 0 || fromIndex === toIndex) return
+      commit(draft => {
+        const target = activeBoard(draft)
+        if (!target) return
+        // Rankings are keyed by tier ID, so the games follow the row.
+        const [tier] = target.tiers.splice(fromIndex, 1)
+        target.tiers.splice(toIndex, 0, tier)
+        target.updatedAt = Date.now()
       })
     },
 
