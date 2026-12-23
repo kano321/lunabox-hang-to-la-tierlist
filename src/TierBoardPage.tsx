@@ -40,6 +40,16 @@ import {
 const PAGE_SIZE = 12
 const POOL_ITEM_GAP = 4
 const EXPORT_DIR_KEY = 'hang-to-la-tierlist:exportDir'
+const EDITOR_ROW_HEIGHT = 50
+const EDITOR_ROW_GAP = 4
+const EDITOR_HEIGHT = 620
+
+interface TierDrag {
+  tierId: string
+  from: number
+  to: number
+  dy: number
+}
 
 /** Reference board width (DIP) used to estimate wrapping for drop hit-testing. */
 const LAYOUT_WIDTH = 1611
@@ -207,6 +217,8 @@ export function createTierBoardPage({ ctx, store }: Props) {
     const [modal, setModal] = useState<ModalKind>(null)
     const [draftText, setDraftText] = useState('')
     const [colorDrafts, setColorDrafts] = useState<Record<string, string>>({})
+    const tierDragRef = useRef<TierDrag | null>(null)
+    const [tierDrag, setTierDrag] = useState<TierDrag | null>(null)
     const [includePool, setIncludePool] = useState(false)
     const [exportDir, setExportDir] = useState(() => {
       const saved = ctx.storage.get<string>(EXPORT_DIR_KEY)
@@ -646,9 +658,66 @@ export function createTierBoardPage({ ctx, store }: Props) {
       setColorDrafts(prev => ({ ...prev, [tierId]: value }))
     }
 
+    function finishTierDrag(save: boolean) {
+      const current = tierDragRef.current
+      if (!current) return
+      tierDragRef.current = null
+      setTierDrag(null)
+      if (save && current.from !== current.to) store.moveTier(current.tierId, current.to)
+    }
+
+    function renderTierHandle(tier: TierDef, index: number) {
+      const active = tierDrag?.tierId === tier.id
+      const disabled = board.tiers.length <= MIN_TIER_ROWS
+      const dotColor = active ? 'accent' : 'textMuted'
+      return (
+        <Box
+          width={28} height={36} align="center" justify="center" radius="sm"
+          clip={!active} opacity={disabled ? 0.35 : 1}
+          hoverBackground={disabled ? undefined : 'accentSoft'}
+        >
+          <Column gap={3} pointerEvents="none">
+            {[0, 1, 2].map(i => (
+              <Row key={String(i)} gap={3}>
+                <Box width={3} height={3} radius="full" background={dotColor} />
+                <Box width={3} height={3} radius="full" background={dotColor} />
+              </Row>
+            ))}
+          </Column>
+          {/* LunaBox fires pressOut on leaving the pressed box. Unclip its hit area
+              while held, keeping its origin fixed so pan deltas stay relative. */}
+          {!disabled && (
+            <Box
+              position="absolute" inset={-EDITOR_HEIGHT} springPress
+              label={t('modals.moveTierRow', { tier: store.tierName(tier) })}
+              onPressIn={() => {
+                const start = { tierId: tier.id, from: index, to: index, dy: 0 }
+                tierDragRef.current = start
+                setTierDrag({ ...start })
+              }}
+              onPan={({ dy }) => {
+                const current = tierDragRef.current
+                if (!current || current.tierId !== tier.id) return
+                current.dy += dy
+                const offset = Math.round(current.dy / (EDITOR_ROW_HEIGHT + EDITOR_ROW_GAP))
+                const to = clamp(current.from + offset, 0, board.tiers.length - 1)
+                if (current.to === to) return
+                current.to = to
+                setTierDrag({ ...current })
+              }}
+              onPressOut={() => finishTierDrag(true)}
+            />
+          )}
+        </Box>
+      )
+    }
+
     function renderModal() {
       if (!modal) return null
-      const close = () => setModal(null)
+      const close = () => {
+        finishTierDrag(false)
+        setModal(null)
+      }
 
       if (modal === 'new' || modal === 'rename') {
         const key = 'tier-board-name'
@@ -682,7 +751,7 @@ export function createTierBoardPage({ ctx, store }: Props) {
 
       if (modal === 'tiers') {
         return (
-          <Box modal onClose={close} padding="lg" width={820} maxWidth={820} height={620} radius="lg" surface="panel" gap="sm">
+          <Box modal onClose={close} padding="lg" width={820} maxWidth={820} height={EDITOR_HEIGHT} radius="lg" surface="panel" gap="sm">
             <Text text={t('modals.editTiersTitle')} size="lg" weight="bold" wrap />
             <Row gap="sm" align="center" wrap>
               <Text text={t('modals.rowCountLabel')} size="xs" tone="muted" />
@@ -705,11 +774,16 @@ export function createTierBoardPage({ ctx, store }: Props) {
               />
               <Text text={t('modals.customColorHint')} size="xs" tone="faint" wrap />
             </Row>
-            <ScrollArea grow={1} gap="xs" padding="sm">
+            <ScrollArea grow={1} gap={EDITOR_ROW_GAP} padding="sm">
               {/* Offset a possible clipped first child inside modal scroll areas. */}
               <Box height={24} />
-              {board.tiers.map(tier => (
-                <Row key={tier.id} gap="xs" align="center" paddingX="sm" paddingY={4} radius="sm" surface="card">
+              {board.tiers.map((tier, index) => (
+                <Row
+                  key={tier.id} gap="xs" align="center" paddingX="sm" paddingY={4} radius="sm" surface="card"
+                  height={EDITOR_ROW_HEIGHT} clip={tierDrag?.tierId !== tier.id}
+                  background={tierDrag?.tierId === tier.id ? 'accentSoft' : undefined}
+                >
+                  {renderTierHandle(tier, index)}
                   <Box width={16} height={24} radius="full" background={tier.color} border={1} borderColor="divider" />
                   <Box width={280}>
                     <Input
@@ -770,6 +844,13 @@ export function createTierBoardPage({ ctx, store }: Props) {
                       })
                     }}
                   />
+                  {tierDrag && tierDrag.to === index && tierDrag.from !== index && (
+                    <Box
+                      position="absolute" left={0} right={0} height={3} radius="full"
+                      top={tierDrag.from > index ? 0 : EDITOR_ROW_HEIGHT - 3}
+                      background="primary" pointerEvents="none"
+                    />
+                  )}
                 </Row>
               ))}
             </ScrollArea>

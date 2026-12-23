@@ -98,6 +98,7 @@
     "rowCountLabel": "表の行数",
     "rowCountOption": "{count} 行",
     "addTierRow": "行を追加",
+    "moveTierRow": "上下にドラッグして「{tier}」を移動",
     "removeTierRow": "この行を削除（作品は未分類へ）",
     "customColorHint": "#RRGGBB 形式のカラーコードを直接入力できます（例：#1E88E5）",
     "customColorPlaceholder": "カラーコード #RRGGBB",

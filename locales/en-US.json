@@ -98,6 +98,7 @@
     "rowCountLabel": "Table rows",
     "rowCountOption": "{count} rows",
     "addTierRow": "Add a row",
+    "moveTierRow": "Drag up or down to move {tier}",
     "removeTierRow": "Remove this row (games return to unranked)",
     "customColorHint": "Enter any #RRGGBB hex code, e.g. #1E88E5",
     "customColorPlaceholder": "Custom hex #RRGGBB",

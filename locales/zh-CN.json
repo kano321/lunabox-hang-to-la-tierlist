@@ -98,6 +98,7 @@
     "rowCountLabel": "表格行数",
     "rowCountOption": "{count} 行",
     "addTierRow": "添加一行",
+    "moveTierRow": "上下拖动调整「{tier}」的位置",
     "removeTierRow": "删除该行（游戏回到待排池）",
     "customColorHint": "支持直接输入 #RRGGBB 色号，如 #1E88E5",
     "customColorPlaceholder": "自定义色号 #RRGGBB",
