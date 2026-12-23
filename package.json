@@ -1,6 +1,6 @@
 {
   "name": "hang-to-la-tierlist",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "type": "module",
   "description": "LunaBox plugin: Hang-to-La Tier List with drag-and-drop ranking for your game library.",

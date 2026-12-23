@@ -1,14 +1,24 @@
 import type { Context, Game } from 'lunabox'
 import {
+  DEFAULT_HEADER_SIZE,
   DEFAULT_TIERS,
+  EXTRA_TIER_COLORS,
+  MAX_HEADER_SIZE,
+  MAX_TIER_ROWS,
+  MIN_HEADER_SIZE,
+  MIN_TIER_ROWS,
   UNRANKED_TIER,
+  clampNumber,
   defaultState,
   isValidState,
   makeId,
+  normalizeHexColor,
+  resolveHeaderSize,
   type Board,
   type GameCacheItem,
   type PersistedState,
   type TierDef,
+  type TierHeaderSize,
 } from './types'
 
 const STORAGE_KEY = 'hang-to-la-tierlist:state:v1'
@@ -45,14 +55,31 @@ function ensureRankings(board: Board): void {
   }
 }
 
-/** Old snapshots predate cardSize; fill in defaults so they keep working. */
+function normalizeHeader(base: TierHeaderSize, patch?: Partial<TierHeaderSize>): TierHeaderSize {
+  return {
+    width: clampNumber(patch?.width, base.width, MIN_HEADER_SIZE.width, MAX_HEADER_SIZE.width),
+    fontSize: clampNumber(patch?.fontSize, base.fontSize, MIN_HEADER_SIZE.fontSize, MAX_HEADER_SIZE.fontSize),
+    minHeight: clampNumber(patch?.minHeight, base.minHeight, MIN_HEADER_SIZE.minHeight, MAX_HEADER_SIZE.minHeight),
+  }
+}
+
+/** Old snapshots predate cardSize/headerSize; fill in defaults so they keep working. */
 function normalizeState(state: PersistedState): PersistedState {
   if (state.cardSize !== 'sm' && state.cardSize !== 'md' && state.cardSize !== 'lg') {
     state.cardSize = 'md'
   }
   if (typeof state.showNames !== 'boolean') state.showNames = true
   if (typeof state.columns !== 'number') state.columns = 3
-  for (const board of state.boards) ensureRankings(board)
+  state.headerSize = normalizeHeader(DEFAULT_HEADER_SIZE, state.headerSize)
+  for (const board of state.boards) {
+    if (board.tiers.length > MAX_TIER_ROWS) board.tiers = board.tiers.slice(0, MAX_TIER_ROWS)
+    for (const tier of board.tiers) {
+      if (!tier.color) tier.color = DEFAULT_TIERS[0].color
+      else tier.color = normalizeHexColor(tier.color) ?? DEFAULT_TIERS[0].color
+      if (tier.header) tier.header = normalizeHeader(state.headerSize, tier.header)
+    }
+    ensureRankings(board)
+  }
   return state
 }
 
@@ -85,6 +112,12 @@ export interface TierStore {
   setTierName(tierId: string, name: string): void
   setTierColor(tierId: string, color: string): void
   restoreDefaultTiers(): void
+  setTierCount(count: number): void
+  addTier(): void
+  removeTier(tierId: string): void
+  setHeaderSize(patch: Partial<TierHeaderSize>): void
+  setTierHeaderSize(tierId: string, patch: Partial<TierHeaderSize>): void
+  applyHeaderSizeToAll(): void
   setColumns(columns: number): void
   setCardSize(size: 'sm' | 'md' | 'lg'): void
   setShowNames(show: boolean): void
@@ -150,6 +183,32 @@ export function createStore(ctx: Context): TierStore {
     const list = board.rankings[target]
     const at = index === undefined ? list.length : Math.max(0, Math.min(index, list.length))
     list.splice(at, 0, gameId)
+    board.updatedAt = Date.now()
+  }
+
+  function makeExtraTier(board: Board): TierDef {
+    const ordinal = board.tiers.length + 1
+    const extraIndex = ordinal - DEFAULT_TIERS.length - 1
+    const color = extraIndex >= 0
+      ? EXTRA_TIER_COLORS[extraIndex % EXTRA_TIER_COLORS.length]
+      : DEFAULT_TIERS[ordinal - 1]?.color ?? EXTRA_TIER_COLORS[0]
+    return {
+      id: makeId('tier'),
+      nameKey: 'tiers.custom',
+      customName: ctx.i18n.t('tiers.customRow', { index: ordinal }),
+      color,
+    }
+  }
+
+  function dropTier(board: Board, tierId: string): void {
+    if (board.tiers.length <= MIN_TIER_ROWS) return
+    const index = board.tiers.findIndex(t => t.id === tierId)
+    if (index < 0) return
+    const games = board.rankings[tierId] ?? []
+    board.tiers.splice(index, 1)
+    delete board.rankings[tierId]
+    ensureRankings(board)
+    board.rankings[UNRANKED_TIER].push(...games)
     board.updatedAt = Date.now()
   }
 
@@ -268,10 +327,12 @@ export function createStore(ctx: Context): TierStore {
     },
 
     setTierColor(tierId, color) {
+      const normalized = normalizeHexColor(color)
+      if (!normalized) return
       commit(draft => {
         const board = activeBoard(draft)
         const tier = board?.tiers.find(t => t.id === tierId)
-        if (tier) tier.color = color
+        if (tier) tier.color = normalized
       })
     },
 
@@ -281,6 +342,72 @@ export function createStore(ctx: Context): TierStore {
         if (!board) return
         board.tiers = DEFAULT_TIERS.map(t => ({ ...t }))
         ensureRankings(board)
+      })
+    },
+
+    setTierCount(count) {
+      const target = Math.max(MIN_TIER_ROWS, Math.min(MAX_TIER_ROWS, Math.round(count)))
+      commit(draft => {
+        const board = activeBoard(draft)
+        if (!board) return
+        while (board.tiers.length < target && board.tiers.length < MAX_TIER_ROWS) {
+          const tier = makeExtraTier(board)
+          board.tiers.push(tier)
+          board.rankings[tier.id] = []
+        }
+        while (board.tiers.length > target && board.tiers.length > MIN_TIER_ROWS) {
+          const last = board.tiers[board.tiers.length - 1]
+          dropTier(board, last.id)
+        }
+        board.updatedAt = Date.now()
+      })
+    },
+
+    addTier() {
+      commit(draft => {
+        const board = activeBoard(draft)
+        if (!board || board.tiers.length >= MAX_TIER_ROWS) return
+        const tier = makeExtraTier(board)
+        board.tiers.push(tier)
+        board.rankings[tier.id] = []
+        board.updatedAt = Date.now()
+      })
+    },
+
+    removeTier(tierId) {
+      commit(draft => {
+        const board = activeBoard(draft)
+        if (board) dropTier(board, tierId)
+      })
+    },
+
+    setHeaderSize(patch) {
+      commit(draft => {
+        draft.headerSize = normalizeHeader(draft.headerSize, patch)
+        for (const board of draft.boards) {
+          for (const tier of board.tiers) delete tier.header
+        }
+      })
+    },
+
+    setTierHeaderSize(tierId, patch) {
+      commit(draft => {
+        const board = activeBoard(draft)
+        const tier = board?.tiers.find(t => t.id === tierId)
+        if (!tier) return
+        const current = resolveHeaderSize(draft.headerSize, tier)
+        tier.header = normalizeHeader(current, patch)
+      })
+    },
+
+    applyHeaderSizeToAll() {
+      commit(draft => {
+        const board = activeBoard(draft)
+        if (!board || board.tiers.length === 0) return
+        draft.headerSize = { ...resolveHeaderSize(draft.headerSize, board.tiers[0]) }
+        for (const item of draft.boards) {
+          for (const tier of item.tiers) delete tier.header
+        }
       })
     },
 
@@ -352,9 +479,7 @@ export function createStore(ctx: Context): TierStore {
         return false
       }
       if (!isValidState(parsed)) return false
-      const next = clone(parsed)
-      for (const board of next.boards) ensureRankings(board)
-      state = next
+      state = normalizeState(clone(parsed))
       persist()
       notify()
       return true

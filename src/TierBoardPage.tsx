@@ -7,6 +7,7 @@ import {
   Icon,
   IconButton,
   Input,
+  NumberInput,
   Row,
   ScrollArea,
   Select,
@@ -20,8 +21,21 @@ import {
   type Game,
 } from 'lunabox'
 import { CARD_METRICS, GameChip, type CardSize, type DragInfo } from './GameChip'
+import { exportBoardImage } from './imageExport'
 import { listAllGames, type TierStore } from './store'
-import { UNRANKED_TIER, type Board, type TierDef } from './types'
+import {
+  DEFAULT_HEADER_SIZE,
+  MAX_HEADER_SIZE,
+  MAX_TIER_ROWS,
+  MIN_HEADER_SIZE,
+  MIN_TIER_ROWS,
+  UNRANKED_TIER,
+  normalizeHexColor,
+  resolveHeaderSize,
+  type Board,
+  type TierDef,
+  type TierHeaderSize,
+} from './types'
 
 const PAGE_SIZE = 12
 const POOL_ITEM_GAP = 4
@@ -30,7 +44,6 @@ const EXPORT_DIR_KEY = 'hang-to-la-tierlist:exportDir'
 /** Reference board width (DIP) used to estimate wrapping for drop hit-testing. */
 const LAYOUT_WIDTH = 1611
 const CARD_GAP = 8
-const TIER_LABEL_WIDTH = 132
 const TIER_BORDER = 1
 const TIER_PADDING = 8
 const TIER_MIN_HEIGHT = 50
@@ -46,9 +59,10 @@ const POOL_ROW_GAP = POOL_ITEM_GAP + 16 + CARD_GAP
 const PAN_SCALE = 7 / 6
 
 interface BoardGeometry {
-  perLine: number
+  perLine: number[]
   tierTops: number[]
   tierHeights: number[]
+  tierContentLefts: number[]
   poolGridTop: number
   poolColumns: number
   poolRowStep: number
@@ -59,20 +73,26 @@ function clamp(value: number, min: number, max: number): number {
 }
 
 /** Estimate row wrapping and vertical offsets so the pointer can be mapped onto tiers. */
-function buildGeometry(board: Board, size: CardSize): BoardGeometry {
+function buildGeometry(board: Board, size: CardSize, headerSize: TierHeaderSize): BoardGeometry {
   const { width, height } = CARD_METRICS[size]
-  const innerWidth = LAYOUT_WIDTH - TIER_LABEL_WIDTH - TIER_BORDER * 2 - TIER_PADDING * 2
-  const perLine = Math.max(1, Math.floor((innerWidth + CARD_GAP) / (width + CARD_GAP)))
+  const perLine: number[] = []
   const tierTops: number[] = []
   const tierHeights: number[] = []
+  const tierContentLefts: number[] = []
   let y = 0
   for (const tier of board.tiers) {
+    const header = resolveHeaderSize(headerSize, tier)
+    const contentLeft = TIER_BORDER + header.width + TIER_PADDING
+    const contentWidth = LAYOUT_WIDTH - contentLeft - TIER_PADDING - TIER_BORDER
+    const lineCapacity = Math.max(1, Math.floor((contentWidth + CARD_GAP) / (width + CARD_GAP)))
     const count = board.rankings[tier.id]?.length ?? 0
-    const lines = count > 0 ? Math.ceil(count / perLine) : 0
+    const lines = count > 0 ? Math.ceil(count / lineCapacity) : 0
     const contentHeight = lines > 0 ? lines * height + (lines - 1) * CARD_GAP + TIER_PADDING * 2 : 0
-    const rowHeight = Math.max(TIER_MIN_HEIGHT, contentHeight) + TIER_BORDER * 2
+    const rowHeight = Math.max(TIER_MIN_HEIGHT, header.minHeight, header.fontSize + 20, contentHeight) + TIER_BORDER * 2
+    perLine.push(lineCapacity)
     tierTops.push(y)
     tierHeights.push(rowHeight)
+    tierContentLefts.push(contentLeft)
     y += rowHeight + CARD_GAP
   }
   const poolHeaderTop = y + POOL_HEADER_MARGIN
@@ -82,6 +102,7 @@ function buildGeometry(board: Board, size: CardSize): BoardGeometry {
     perLine,
     tierTops,
     tierHeights,
+    tierContentLefts,
     poolGridTop,
     poolColumns,
     poolRowStep: height + POOL_ROW_GAP,
@@ -153,13 +174,13 @@ function FloatingChip(props: {
 }
 
 const COLOR_OPTIONS = [
-  { value: '#EF1A11', label: '红' },
-  { value: '#F79633', label: '橙' },
-  { value: '#F9F018', label: '黄' },
-  { value: '#8BC34A', label: '绿' },
-  { value: '#F9E8B8', label: '米' },
-  { value: '#FFFFFF', label: '白' },
-  { value: '#90A4AE', label: '灰' },
+  { value: '#EF1A11', labelKey: 'colors.red' },
+  { value: '#F79633', labelKey: 'colors.orange' },
+  { value: '#F9F018', labelKey: 'colors.yellow' },
+  { value: '#8BC34A', labelKey: 'colors.green' },
+  { value: '#F9E8B8', labelKey: 'colors.beige' },
+  { value: '#FFFFFF', labelKey: 'colors.white' },
+  { value: '#90A4AE', labelKey: 'colors.gray' },
 ]
 
 interface Props {
@@ -167,7 +188,7 @@ interface Props {
   store: TierStore
 }
 
-type ModalKind = 'new' | 'rename' | 'tiers' | 'backup' | null
+type ModalKind = 'new' | 'rename' | 'tiers' | 'layout' | 'backup' | null
 
 function csvCell(value: string): string {
   return `"${value.replace(/"/g, '""')}"`
@@ -185,6 +206,8 @@ export function createTierBoardPage({ ctx, store }: Props) {
     const [drag, setDrag] = useState<DragInfo | null>(null)
     const [modal, setModal] = useState<ModalKind>(null)
     const [draftText, setDraftText] = useState('')
+    const [colorDrafts, setColorDrafts] = useState<Record<string, string>>({})
+    const [includePool, setIncludePool] = useState(false)
     const [exportDir, setExportDir] = useState(() => {
       const saved = ctx.storage.get<string>(EXPORT_DIR_KEY)
       return typeof saved === 'string' && saved.trim() ? saved : ctx.paths.data
@@ -197,8 +220,6 @@ export function createTierBoardPage({ ctx, store }: Props) {
     const boardName = board.name || t('toolbar.boardLabel')
 
     useEffect(() => store.subscribe(() => setState(store.getState())), [])
-
-
 
     useEffect(() => {
       let active = true
@@ -254,7 +275,7 @@ export function createTierBoardPage({ ctx, store }: Props) {
       const fromTier = found?.tierId ?? UNRANKED_TIER
       const fromIndex = found?.index ?? 0
       const metrics = CARD_METRICS[state.cardSize]
-      const geometry = buildGeometry(live, state.cardSize)
+      const geometry = buildGeometry(live, state.cardSize, state.headerSize)
       let startX: number
       let startY: number
       if (fromTier === UNRANKED_TIER) {
@@ -265,9 +286,9 @@ export function createTierBoardPage({ ctx, store }: Props) {
         startY = geometry.poolGridTop + row * geometry.poolRowStep + metrics.height / 2
       } else {
         const tierIndex = Math.max(0, live.tiers.findIndex(tier => tier.id === fromTier))
-        const col = fromIndex % geometry.perLine
-        const line = Math.floor(fromIndex / geometry.perLine)
-        startX = TIER_BORDER + TIER_LABEL_WIDTH + TIER_PADDING
+        const col = fromIndex % geometry.perLine[tierIndex]
+        const line = Math.floor(fromIndex / geometry.perLine[tierIndex])
+        startX = geometry.tierContentLefts[tierIndex]
           + col * (metrics.width + CARD_GAP) + metrics.width / 2
         startY = geometry.tierTops[tierIndex] + TIER_BORDER + TIER_PADDING
           + line * (metrics.height + CARD_GAP) + metrics.height / 2
@@ -301,7 +322,7 @@ export function createTierBoardPage({ ctx, store }: Props) {
 
       const live = currentBoard()
       const metrics = CARD_METRICS[state.cardSize]
-      const geometry = buildGeometry(live, state.cardSize)
+      const geometry = buildGeometry(live, state.cardSize, state.headerSize)
       const px = cur.startX + motion.dx
       const py = cur.startY + motion.dy
 
@@ -321,13 +342,14 @@ export function createTierBoardPage({ ctx, store }: Props) {
       } else {
         targetTier = live.tiers[targetTierIndex].id
         // The dragged card is removed before re-inserting, so index the remaining cards.
+        const perLine = geometry.perLine[targetTierIndex]
         const remaining = (live.rankings[targetTier] ?? []).filter(id => id !== cur.gameId)
         const total = remaining.length
-        const contentLeft = TIER_BORDER + TIER_LABEL_WIDTH + TIER_PADDING
+        const contentLeft = geometry.tierContentLefts[targetTierIndex]
         const contentTop = geometry.tierTops[targetTierIndex] + TIER_BORDER + TIER_PADDING
         const relX = px - contentLeft
         const relY = py - contentTop
-        const linesUsed = total > 0 ? Math.ceil(total / geometry.perLine) : 0
+        const linesUsed = total > 0 ? Math.ceil(total / perLine) : 0
         const cardAreaHeight = linesUsed > 0
           ? linesUsed * metrics.height + (linesUsed - 1) * CARD_GAP
           : 0
@@ -342,9 +364,9 @@ export function createTierBoardPage({ ctx, store }: Props) {
           const slot = clamp(
             Math.ceil((relX - metrics.width / 2) / (metrics.width + CARD_GAP)),
             0,
-            geometry.perLine,
+            perLine,
           )
-          targetIndex = clamp(line * geometry.perLine + slot, 0, total)
+          targetIndex = clamp(line * perLine + slot, 0, total)
         }
       }
 
@@ -384,9 +406,9 @@ export function createTierBoardPage({ ctx, store }: Props) {
       setNotice(t('actions.rankedToast', { name: nameOf(gameId), tier: tierLabel(choice) }))
     }
 
-    function renderChip(gameId: string, dimmed: boolean) {
+    function renderChip(gameId: string, dimmed: boolean, interactive = true) {
       const metrics = CARD_METRICS[state.cardSize]
-      const isDragging = drag?.gameId === gameId
+      const isDragging = interactive && drag?.gameId === gameId
       const shared = {
         gameId,
         name: nameOf(gameId),
@@ -394,8 +416,25 @@ export function createTierBoardPage({ ctx, store }: Props) {
         size: state.cardSize,
         showNames: state.showNames,
       }
+      if (!interactive) {
+        // Invisible spacer copy: reserves the original row height while the live row floats.
+        return (
+          <Box width={metrics.width} height={metrics.height} pointerEvents="none">
+            <GameChip
+              {...shared}
+              dimmed
+              highlight={false}
+              visualOnly
+              onDragStart={noopDragStart}
+              onDragMove={noopDragMove}
+              onDragEnd={noopDragEnd}
+              onTap={noopTap}
+            />
+          </Box>
+        )
+      }
       return (
-        <Box width={metrics.width} height={metrics.height}>
+        <Box width={metrics.width} height={metrics.height} zIndex={isDragging ? 1000 : undefined}>
           {/* The source card stays mounted so it keeps receiving pan deltas. */}
           <GameChip
             chipKey={gameId}
@@ -423,22 +462,12 @@ export function createTierBoardPage({ ctx, store }: Props) {
       )
     }
 
-    /** Classic tier-list row: solid colour label on the left, grey drop area on the right. */
-    function renderTierRow(tier: TierDef) {
-      const ids = board.rankings[tier.id] ?? []
-      const label = store.tierName(tier)
-      const isTarget = drag?.targetTier === tier.id
+    /** Row body shared by the live row and its invisible height placeholder. */
+    function renderTierRowBody(tier: TierDef, ids: string[], label: string, header: TierHeaderSize, isTarget: boolean, interactive: boolean) {
       return (
-        <Row
-          key={tier.id}
-          radius="sm"
-          align="stretch"
-          border={1}
-          borderColor={isTarget ? 'accent' : 'divider'}
-          background={isTarget ? 'accentSoft' : undefined}
-        >
+        <>
           <Box
-            width={132}
+            width={header.width}
             alignSelf="stretch"
             background={tier.color}
             align="center"
@@ -447,71 +476,127 @@ export function createTierBoardPage({ ctx, store }: Props) {
             borderColor="divider"
           >
             <Column gap="xs" align="center">
-              <Text text={label} size="lg" weight="bold" color="#111111" maxLines={2} />
-              <Text text={String(ids.length)} size="xs" color="#111111" />
+              <Text text={label} size={header.fontSize} weight="bold" color="#111111" maxLines={2} />
+              <Text text={String(ids.length)} size={Math.max(11, Math.round(header.fontSize * 0.55))} color="#111111" />
             </Column>
           </Box>
-          <Box grow={1} background="chipBg" padding="sm" align="center">
+          <Box grow={1} minHeight={header.minHeight} background="chipBg" padding="sm" align="center">
             <Row gap="sm" align="center" wrap>
               {ids.length === 0 && !isTarget && (
                 <Text text={t('board.dropHere', { tier: label })} size="xs" tone="faint" />
               )}
               {ids.map(gameId => (
-                <Row key={gameId} gap="sm" align="center">
-                  {renderChip(gameId, !!drag && drag.gameId !== gameId)}
+                <Row key={gameId} gap="sm" align="center" zIndex={drag?.gameId === gameId ? 60 : undefined}>
+                  {renderChip(gameId, !!drag && drag.gameId !== gameId, interactive)}
                 </Row>
               ))}
             </Row>
           </Box>
-        </Row>
+        </>
       )
     }
 
-    async function exportFile(kind: 'json' | 'csv') {
+    /** Classic tier-list row: solid colour label on the left, grey drop area on the right. */
+    function renderTierRow(tier: TierDef) {
+      const ids = board.rankings[tier.id] ?? []
+      const label = store.tierName(tier)
+      const header = resolveHeaderSize(state.headerSize, tier)
+      const isTarget = drag?.targetTier === tier.id
+      const isSourceRow = !!drag && drag.fromTier === tier.id
+      return (
+        <Box key={tier.id} width="full">
+          <Row
+            radius="sm"
+            align="stretch"
+            border={1}
+            borderColor={isTarget ? 'accent' : 'divider'}
+            background={isTarget ? 'accentSoft' : undefined}
+            position={isSourceRow ? 'absolute' : undefined}
+            top={isSourceRow ? 0 : undefined}
+            left={isSourceRow ? 0 : undefined}
+            width="full"
+            zIndex={isSourceRow ? 100 : undefined}
+          >
+            {renderTierRowBody(tier, ids, label, header, isTarget, true)}
+          </Row>
+          {isSourceRow ? (
+            <Box opacity={0} pointerEvents="none">
+              {/* Reserves the original slot height while the live row floats above later rows. */}
+              <Row radius="sm" align="stretch" border={1} borderColor={isTarget ? 'accent' : 'divider'}>
+                {renderTierRowBody(tier, ids, label, header, isTarget, false)}
+              </Row>
+            </Box>
+          ) : null}
+        </Box>
+      )
+    }
+
+    async function exportFile(kind: 'json' | 'csv' | 'image') {
       try {
         const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)
         const safeName = (board.name || 'tierlist').replace(/[^\w\u4e00-\u9fa5-]/g, '_')
-        const filename = `${safeName}-${stamp}.${kind}`
+        const filename = `${safeName}-${stamp}${kind === 'image' ? '-image' : ''}`
         const sep = ctx.process.platform === 'windows' ? '\\' : '/'
         const rawDir = exportDir.trim().replace(/^["']|["']$/g, '') || ctx.paths.data
         const dir = rawDir.replace(/[\\/]+$/, '') || sep
         if (!(await ctx.fs.exists(dir))) await ctx.fs.mkdir(dir)
         ctx.storage.set(EXPORT_DIR_KEY, dir)
-        const path = `${dir}${sep}${filename}`
-        let content: string
-        if (kind === 'json') {
-          content = store.exportState()
+        const ranked = board.tiers.reduce((n, tier) => n + (board.rankings[tier.id]?.length ?? 0), 0)
+        let path: string
+        if (kind === 'image') {
+          path = await exportBoardImage({
+            ctx,
+            board,
+            cache: state.cache,
+            cardSize: state.cardSize,
+            showNames: state.showNames,
+            headerSize: state.headerSize,
+            tierName: item => store.tierName(item),
+            title: t('plugin.title'),
+            subtitle: `${boardName} · ${t('toolbar.rankedCount', { ranked, total: games.length })}`,
+            poolTitle: t('pool.title'),
+            includePool,
+            poolIds: sortedGames.map(game => game.id),
+            dir,
+            filename,
+          })
         } else {
-          const lines = ['档位,排名,游戏名,开发商']
-          for (const tier of board.tiers) {
-            const ids = board.rankings[tier.id] ?? []
-            ids.forEach((id, index) => {
+          path = `${dir}${sep}${filename}.${kind}`
+          let content: string
+          if (kind === 'json') {
+            content = store.exportState()
+          } else {
+            const lines = ['档位,排名,游戏名,开发商']
+            for (const tier of board.tiers) {
+              const ids = board.rankings[tier.id] ?? []
+              ids.forEach((id, index) => {
+                const cache = state.cache[id] ?? {}
+                lines.push([
+                  csvCell(store.tierName(tier)),
+                  String(index + 1),
+                  csvCell(cache.name ?? id),
+                  csvCell(cache.company ?? ''),
+                ].join(','))
+              })
+            }
+            ;(board.rankings[UNRANKED_TIER] ?? []).forEach((id, index) => {
               const cache = state.cache[id] ?? {}
               lines.push([
-                csvCell(store.tierName(tier)),
+                csvCell(t('pool.title')),
                 String(index + 1),
                 csvCell(cache.name ?? id),
                 csvCell(cache.company ?? ''),
               ].join(','))
             })
+            content = '\uFEFF' + lines.join('\r\n')
           }
-          ;(board.rankings[UNRANKED_TIER] ?? []).forEach((id, index) => {
-            const cache = state.cache[id] ?? {}
-            lines.push([
-              csvCell(t('pool.title')),
-              String(index + 1),
-              csvCell(cache.name ?? id),
-              csvCell(cache.company ?? ''),
-            ].join(','))
-          })
-          content = '\uFEFF' + lines.join('\r\n')
+          await ctx.fs.writeFile(path, content)
         }
-        await ctx.fs.writeFile(path, content)
         await ctx.shell.openPath(path)
         setNotice(t('modals.savedTo', { path }))
       } catch (err) {
         ctx.logger.error('[tierlist] export failed', err)
-        ctx.ui.toast(t('modals.exportFailed'), 'error')
+        ctx.ui.toast(t(kind === 'image' ? 'modals.exportImageFailed' : 'modals.exportFailed'), 'error')
       }
     }
 
@@ -557,6 +642,10 @@ export function createTierBoardPage({ ctx, store }: Props) {
       }
     }
 
+    function setColorDraft(tierId: string, value: string) {
+      setColorDrafts(prev => ({ ...prev, [tierId]: value }))
+    }
+
     function renderModal() {
       if (!modal) return null
       const close = () => setModal(null)
@@ -593,97 +682,266 @@ export function createTierBoardPage({ ctx, store }: Props) {
 
       if (modal === 'tiers') {
         return (
-          <Box modal onClose={close} padding="lg" width={800} maxWidth={800} height={590} radius="lg" surface="panel" gap="sm">
+          <Box modal onClose={close} padding="lg" width={820} maxWidth={820} height={620} radius="lg" surface="panel" gap="sm">
             <Text text={t('modals.editTiersTitle')} size="lg" weight="bold" wrap />
-            <Column gap="xs">
+            <Row gap="sm" align="center" wrap>
+              <Text text={t('modals.rowCountLabel')} size="xs" tone="muted" />
+              <Box width={124}>
+                <Select
+                  value={String(board.tiers.length)}
+                  options={Array.from({ length: MAX_TIER_ROWS - MIN_TIER_ROWS + 1 }, (_, i) => ({
+                    value: String(i + MIN_TIER_ROWS),
+                    label: t('modals.rowCountOption', { count: i + MIN_TIER_ROWS }),
+                  }))}
+                  onChange={value => store.setTierCount(Number(value))}
+                />
+              </Box>
+              <Button
+                icon="plus"
+                label={t('modals.addTierRow')}
+                variant="secondary"
+                disabled={board.tiers.length >= MAX_TIER_ROWS}
+                onPress={() => store.addTier()}
+              />
+              <Text text={t('modals.customColorHint')} size="xs" tone="faint" wrap />
+            </Row>
+            <ScrollArea grow={1} gap="xs" padding="sm">
+              {/* Offset a possible clipped first child inside modal scroll areas. */}
+              <Box height={24} />
               {board.tiers.map(tier => (
-                <Column key={tier.id} gap="xs" paddingX="sm" paddingY="xs" radius="sm" surface="card">
-                  <Row gap="sm" align="center">
-                    <Box width={18} height={28} radius="full" background={tier.color} border={1} borderColor="divider" />
+                <Row key={tier.id} gap="xs" align="center" paddingX="sm" paddingY={4} radius="sm" surface="card">
+                  <Box width={16} height={24} radius="full" background={tier.color} border={1} borderColor="divider" />
+                  <Box width={280}>
                     <Input
                       value={tier.customName ?? store.tierName(tier)}
                       placeholder={t('modals.tierNameLabel')}
                       onChange={value => store.setTierName(tier.id, value)}
                     />
-                  </Row>
-                  <Row gap="xs">
+                  </Box>
+                  <Box width={120}>
+                    <Input
+                      key={`hex-${tier.id}`}
+                      value={colorDrafts[tier.id] ?? tier.color}
+                      placeholder={t('modals.customColorPlaceholder')}
+                      onChange={value => {
+                        setColorDraft(tier.id, value)
+                        const hex = normalizeHexColor(value)
+                        if (hex) store.setTierColor(tier.id, hex)
+                      }}
+                      onSubmit={value => {
+                        const hex = normalizeHexColor(value)
+                        if (hex) {
+                          store.setTierColor(tier.id, hex)
+                          setColorDraft(tier.id, hex)
+                        } else {
+                          setColorDraft(tier.id, tier.color)
+                        }
+                      }}
+                    />
+                  </Box>
+                  <Row gap={3} align="center">
                     {COLOR_OPTIONS.map(option => (
-                      <Button
+                      <Box
                         key={option.value}
-                        label={option.label}
-                        size="sm"
-                        variant={tier.color === option.value ? 'primary' : 'ghost'}
-                        onPress={() => store.setTierColor(tier.id, option.value)}
+                        label={t(option.labelKey)}
+                        width={22}
+                        height={22}
+                        radius="full"
+                        background={option.value}
+                        border={tier.color === option.value ? 2 : 1}
+                        borderColor={tier.color === option.value ? 'accent' : 'divider'}
+                        onPress={() => {
+                          store.setTierColor(tier.id, option.value)
+                          setColorDraft(tier.id, option.value)
+                        }}
                       />
                     ))}
                   </Row>
-                </Column>
+                  <IconButton
+                    icon="delete-outline"
+                    label={t('modals.removeTierRow')}
+                    disabled={board.tiers.length <= MIN_TIER_ROWS}
+                    onPress={() => {
+                      store.removeTier(tier.id)
+                      setColorDrafts(prev => {
+                        const next = { ...prev }
+                        delete next[tier.id]
+                        return next
+                      })
+                    }}
+                  />
+                </Row>
               ))}
-            </Column>
+            </ScrollArea>
             <Row gap="sm">
-              <Button label={t('modals.restoreDefaultTiers')} variant="ghost" onPress={() => store.restoreDefaultTiers()} />
+              <Button label={t('modals.restoreDefaultTiers')} variant="ghost" onPress={() => {
+                store.restoreDefaultTiers()
+                setColorDrafts({})
+              }} />
               <Button label={t('modals.close')} variant="primary" onPress={close} />
             </Row>
           </Box>
         )
       }
 
-      const backupKey = 'tier-backup-json'
-      return (
-        <Box modal onClose={close} padding="lg" width={860} maxWidth={860} height={600} radius="lg" surface="panel" gap="sm">
-          <Text text={t('modals.backupTitle')} size="lg" weight="bold" wrap />
-          <Text text={t('modals.backupDesc')} size="xs" tone="muted" wrap />
-          <Column gap="xs">
-            <Text text={t('modals.exportDirLabel')} size="xs" tone="muted" />
-            <Input
-              key="tier-export-dir"
-              value={exportDir}
-              placeholder={ctx.paths.data}
-              onChange={setExportDir}
-            />
+      if (modal === 'layout') {
+        return (
+          <Box modal onClose={close} padding="lg" width={720} maxWidth={720} height={560} radius="lg" surface="panel" gap="sm">
+            <Text text={t('modals.layoutTitle')} size="lg" weight="bold" wrap />
+            <Text text={t('modals.layoutDefaultHint')} size="xs" tone="muted" wrap />
             <Row gap="sm" align="center" wrap>
-              <Button
-                label={t('modals.exportDirPick')}
-                size="sm"
-                variant="secondary"
-                onPress={() => { void pickFolder() }}
+              <Text text={t('modals.headerWidth')} size="xs" tone="muted" />
+              <Box width={80}>
+                <NumberInput
+                  value={state.headerSize.width}
+                  min={MIN_HEADER_SIZE.width}
+                  max={MAX_HEADER_SIZE.width}
+                  step={4}
+                  onChange={value => store.setHeaderSize({ width: value })}
+                />
+              </Box>
+              <Text text={t('modals.headerFontSize')} size="xs" tone="muted" />
+              <Box width={68}>
+                <NumberInput
+                  value={state.headerSize.fontSize}
+                  min={MIN_HEADER_SIZE.fontSize}
+                  max={MAX_HEADER_SIZE.fontSize}
+                  step={1}
+                  onChange={value => store.setHeaderSize({ fontSize: value })}
+                />
+              </Box>
+              <Text text={t('modals.headerMinHeight')} size="xs" tone="muted" />
+              <Box width={80}>
+                <NumberInput
+                  value={state.headerSize.minHeight}
+                  min={MIN_HEADER_SIZE.minHeight}
+                  max={MAX_HEADER_SIZE.minHeight}
+                  step={4}
+                  onChange={value => store.setHeaderSize({ minHeight: value })}
+                />
+              </Box>
+              <Button label={t('modals.applyHeaderToAll')} variant="ghost" onPress={() => store.applyHeaderSizeToAll()} />
+            </Row>
+            <Text text={t('modals.perRowHeaderHint')} size="xs" tone="muted" wrap />
+            <Row gap="xs" align="center" paddingX="sm">
+              <Box width={130}><Text text={t('modals.tierNameLabel')} size="xs" tone="faint" /></Box>
+              <Box width={80}><Text text={t('modals.headerWidth')} size="xs" tone="faint" /></Box>
+              <Box width={68}><Text text={t('modals.headerFontSize')} size="xs" tone="faint" /></Box>
+              <Box width={80}><Text text={t('modals.headerMinHeight')} size="xs" tone="faint" /></Box>
+            </Row>
+            <ScrollArea grow={1} gap="xs" padding="sm">
+              <Box height={24} />
+              {board.tiers.map(tier => {
+                const header = resolveHeaderSize(state.headerSize, tier)
+                return (
+                  <Row key={tier.id} gap="xs" align="center" paddingX="sm" paddingY={4} radius="sm" surface="card">
+                    <Box width={130}>
+                      <Text text={store.tierName(tier)} size="xs" weight="bold" maxLines={1} />
+                    </Box>
+                    <Box width={80}>
+                      <NumberInput
+                        value={header.width}
+                        min={MIN_HEADER_SIZE.width}
+                        max={MAX_HEADER_SIZE.width}
+                        step={4}
+                        onChange={value => store.setTierHeaderSize(tier.id, { width: value })}
+                      />
+                    </Box>
+                    <Box width={68}>
+                      <NumberInput
+                        value={header.fontSize}
+                        min={MIN_HEADER_SIZE.fontSize}
+                        max={MAX_HEADER_SIZE.fontSize}
+                        step={1}
+                        onChange={value => store.setTierHeaderSize(tier.id, { fontSize: value })}
+                      />
+                    </Box>
+                    <Box width={80}>
+                      <NumberInput
+                        value={header.minHeight}
+                        min={MIN_HEADER_SIZE.minHeight}
+                        max={MAX_HEADER_SIZE.minHeight}
+                        step={4}
+                        onChange={value => store.setTierHeaderSize(tier.id, { minHeight: value })}
+                      />
+                    </Box>
+                  </Row>
+                )
+              })}
+            </ScrollArea>
+            <Row gap="sm">
+              <Button label={t('modals.resetHeaderSize')} variant="ghost" onPress={() => store.setHeaderSize(DEFAULT_HEADER_SIZE)} />
+              <Button label={t('modals.close')} variant="primary" onPress={close} />
+            </Row>
+          </Box>
+        )
+      }
+
+      if (modal === 'backup') {
+        const backupKey = 'tier-backup-json'
+        return (
+          <Box modal onClose={close} padding="lg" width={860} maxWidth={860} height={650} radius="lg" surface="panel" gap="sm">
+            <Text text={t('modals.backupTitle')} size="lg" weight="bold" wrap />
+            <Text text={t('modals.backupDesc')} size="xs" tone="muted" wrap />
+            <Column gap="xs">
+              <Text text={t('modals.exportDirLabel')} size="xs" tone="muted" />
+              <Input
+                key="tier-export-dir"
+                value={exportDir}
+                placeholder={ctx.paths.data}
+                onChange={setExportDir}
               />
+              <Row gap="sm" align="center" wrap>
+                <Button
+                  label={t('modals.exportDirPick')}
+                  size="sm"
+                  variant="secondary"
+                  onPress={() => { void pickFolder() }}
+                />
+                <Button
+                  label={t('modals.exportDirReset')}
+                  size="sm"
+                  variant="ghost"
+                  onPress={() => setExportDir(ctx.paths.data)}
+                />
+              </Row>
+              <Text text={t('modals.exportDirHint')} size="xs" tone="faint" wrap />
+            </Column>
+            <Row gap="sm" align="center" wrap>
+              <Button icon="image-move" label={t('modals.exportImageBtn')} variant="secondary" onPress={() => { void exportFile('image') }} />
+              <Button label={t('modals.exportJsonBtn')} variant="secondary" onPress={() => { void exportFile('json') }} />
+              <Button label={t('modals.exportCsvBtn')} variant="secondary" onPress={() => { void exportFile('csv') }} />
+            </Row>
+            <Checkbox
+              checked={includePool}
+              label={t('modals.includePoolInImage')}
+              onChange={setIncludePool}
+            />
+            <Text text={t('modals.importPlaceholder')} size="xs" tone="muted" wrap />
+            <Textarea
+              key={backupKey}
+              value={draftText}
+              rows={6}
+              placeholder={t('modals.importPlaceholder')}
+              onChange={setDraftText}
+            />
+            <Row gap="sm">
+              <Button label={t('modals.cancel')} variant="ghost" onPress={close} />
               <Button
-                label={t('modals.exportDirReset')}
-                size="sm"
-                variant="ghost"
-                onPress={() => setExportDir(ctx.paths.data)}
+                label={t('modals.importBtn')}
+                variant="primary"
+                inputKeys={[backupKey]}
+                onPress={values => {
+                  const ok = store.importState(values?.[backupKey] ?? draftText)
+                  ctx.ui.toast(ok ? t('modals.importSuccess', { count: games.length }) : t('modals.importInvalid'), ok ? 'success' : 'error')
+                  if (ok) close()
+                }}
               />
             </Row>
-            <Text text={t('modals.exportDirHint')} size="xs" tone="faint" wrap />
-          </Column>
-          <Row gap="sm">
-            <Button label={t('modals.exportJsonBtn')} variant="secondary" onPress={() => { void exportFile('json') }} />
-            <Button label={t('modals.exportCsvBtn')} variant="secondary" onPress={() => { void exportFile('csv') }} />
-          </Row>
-          <Text text={t('modals.importPlaceholder')} size="xs" tone="muted" wrap />
-          <Textarea
-            key={backupKey}
-            value={draftText}
-            rows={7}
-            placeholder={t('modals.importPlaceholder')}
-            onChange={setDraftText}
-          />
-          <Row gap="sm">
-            <Button label={t('modals.cancel')} variant="ghost" onPress={close} />
-            <Button
-              label={t('modals.importBtn')}
-              variant="primary"
-              inputKeys={[backupKey]}
-              onPress={values => {
-                const ok = store.importState(values?.[backupKey] ?? draftText)
-                ctx.ui.toast(ok ? t('modals.importSuccess', { count: games.length }) : t('modals.importInvalid'), ok ? 'success' : 'error')
-                if (ok) close()
-              }}
-            />
-          </Row>
-        </Box>
-      )
+          </Box>
+        )
+      }
+      return null
     }
 
     const poolIsTarget = drag?.targetTier === UNRANKED_TIER
@@ -696,32 +954,41 @@ export function createTierBoardPage({ ctx, store }: Props) {
             <Text text={t('plugin.title')} size="xl" weight="bold" />
             <Text text={t('toolbar.rankedCount', { ranked: board.tiers.reduce((n, tier) => n + (board.rankings[tier.id]?.length ?? 0), 0), total: games.length })} size="xs" tone="muted" />
           </Column>
-          <Button icon="backup-restore" label={t('toolbar.exportImport')} size="sm" onPress={() => { setDraftText(store.exportState()); setModal('backup') }} />
+          <Button icon="image-move" label={t('toolbar.exportImage')} onPress={() => { void exportFile('image') }} />
+          <Button icon="backup-restore" label={t('toolbar.exportImport')} onPress={() => { setDraftText(store.exportState()); setModal('backup') }} />
           <Text text={t('toolbar.saved')} size="xs" tone="success" />
         </Row>
 
         <Row gap="sm" align="center" wrap>
-          <Select
-            value={board.id}
-            options={state.boards.map(item => ({ value: item.id, label: item.name || t('toolbar.boardLabel') }))}
-            onChange={value => store.selectBoard(value)}
-          />
-          <Button icon="plus" label={t('toolbar.newBoard')} size="sm" onPress={() => { setDraftText(''); setModal('new') }} />
-          <Button icon="pencil" label={t('modals.renameBoard')} size="sm" onPress={() => { setDraftText(board.name); setModal('rename') }} />
-          <Button icon="cog-outline" label={t('toolbar.editTiers')} size="sm" onPress={() => setModal('tiers')} />
-          <Button icon="delete-outline" label={t('toolbar.resetBoard')} size="sm" onPress={async () => {
+          <Box width={200}>
+            <Select
+              value={board.id}
+              options={state.boards.map(item => ({ value: item.id, label: item.name || t('toolbar.boardLabel') }))}
+              onChange={value => store.selectBoard(value)}
+            />
+          </Box>
+          <Button icon="plus" label={t('toolbar.newBoard')} onPress={() => { setDraftText(''); setModal('new') }} />
+          <Button icon="pencil" label={t('toolbar.renameBoard')} onPress={() => { setDraftText(board.name); setModal('rename') }} />
+          <Button icon="palette" label={t('toolbar.editTiers')} onPress={() => {
+            setColorDrafts(Object.fromEntries(board.tiers.map(tier => [tier.id, tier.color])))
+            setModal('tiers')
+          }} />
+          <Button icon="tune-variant" label={t('toolbar.layoutSettings')} onPress={() => setModal('layout')} />
+          <Button icon="delete-outline" label={t('toolbar.resetBoard')} onPress={async () => {
             const ok = await ctx.ui.confirm({ title: t('toolbar.resetBoard'), message: t('modals.confirmResetBoard', { name: boardName }), danger: true })
             if (ok) store.resetBoard()
           }} />
-          <Select
-            value={state.cardSize}
-            options={[
-              { value: 'sm', label: t('toolbar.cardSizeSm') },
-              { value: 'md', label: t('toolbar.cardSizeMd') },
-              { value: 'lg', label: t('toolbar.cardSizeLg') },
-            ]}
-            onChange={value => store.setCardSize(value as CardSize)}
-          />
+          <Box width={132}>
+            <Select
+              value={state.cardSize}
+              options={[
+                { value: 'sm', label: t('toolbar.cardSizeSm') },
+                { value: 'md', label: t('toolbar.cardSizeMd') },
+                { value: 'lg', label: t('toolbar.cardSizeLg') },
+              ]}
+              onChange={value => store.setCardSize(value as CardSize)}
+            />
+          </Box>
           <Checkbox
             checked={state.showNames}
             label={t('toolbar.showNames')}
@@ -762,30 +1029,36 @@ export function createTierBoardPage({ ctx, store }: Props) {
           </Row>
 
           <Row gap="sm" align="center" wrap>
-            <Input value={search} placeholder={t('pool.searchPlaceholder')} onChange={setSearch} />
-            <Select
-              value={status}
-              options={[
-                { value: 'all', label: t('pool.statusAll') },
-                { value: 'not_started', label: t('pool.statusNotStarted') },
-                { value: 'want_to_play', label: t('pool.statusWantToPlay') },
-                { value: 'playing', label: t('pool.statusPlaying') },
-                { value: 'completed', label: t('pool.statusCompleted') },
-                { value: 'on_hold', label: t('pool.statusOnHold') },
-                { value: 'dropped', label: t('pool.statusDropped') },
-              ]}
-              onChange={setStatus}
-            />
-            <Select
-              value={sort}
-              options={[
-                { value: 'recent', label: t('pool.sortRecent') },
-                { value: 'name', label: t('pool.sortName') },
-                { value: 'rating', label: t('pool.sortRating') },
-                { value: 'played', label: t('pool.sortPlayed') },
-              ]}
-              onChange={setSort}
-            />
+            <Box width={260}>
+              <Input value={search} placeholder={t('pool.searchPlaceholder')} onChange={setSearch} />
+            </Box>
+            <Box width={140}>
+              <Select
+                value={status}
+                options={[
+                  { value: 'all', label: t('pool.statusAll') },
+                  { value: 'not_started', label: t('pool.statusNotStarted') },
+                  { value: 'want_to_play', label: t('pool.statusWantToPlay') },
+                  { value: 'playing', label: t('pool.statusPlaying') },
+                  { value: 'completed', label: t('pool.statusCompleted') },
+                  { value: 'on_hold', label: t('pool.statusOnHold') },
+                  { value: 'dropped', label: t('pool.statusDropped') },
+                ]}
+                onChange={setStatus}
+              />
+            </Box>
+            <Box width={140}>
+              <Select
+                value={sort}
+                options={[
+                  { value: 'recent', label: t('pool.sortRecent') },
+                  { value: 'name', label: t('pool.sortName') },
+                  { value: 'rating', label: t('pool.sortRating') },
+                  { value: 'played', label: t('pool.sortPlayed') },
+                ]}
+                onChange={setSort}
+              />
+            </Box>
           </Row>
 
           {pageGames.length === 0 ? (
@@ -793,7 +1066,12 @@ export function createTierBoardPage({ ctx, store }: Props) {
           ) : (
             <Row gap="sm" wrap>
               {pageGames.map(game => (
-                <Column key={game.id} gap={POOL_ITEM_GAP} width={CARD_METRICS[state.cardSize].width}>
+                <Column
+                  key={game.id}
+                  gap={POOL_ITEM_GAP}
+                  width={CARD_METRICS[state.cardSize].width}
+                  zIndex={drag?.gameId === game.id ? 60 : undefined}
+                >
                   {renderChip(game.id, false)}
                   <Text text={state.cache[game.id]?.company ?? ''} size="xs" tone="faint" maxLines={1} />
                 </Column>

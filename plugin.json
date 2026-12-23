@@ -1,6 +1,6 @@
 {
   "id": "hang-to-la-tierlist",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "apiVersion": 1,
   "engines": {
     "lunabox": ">=2.2.0 <3"
@@ -24,5 +24,11 @@
   "homepage": "https://github.com/kano321/lunabox-hang-to-la-tierlist#readme",
   "repository": "https://github.com/kano321/lunabox-hang-to-la-tierlist",
   "license": "MIT",
-  "keywords": ["tierlist", "ranking", "library", "从夯到拉", "LunaBox"]
+  "keywords": [
+    "tierlist",
+    "ranking",
+    "library",
+    "从夯到拉",
+    "LunaBox"
+  ]
 }

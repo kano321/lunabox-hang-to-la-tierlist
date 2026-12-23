@@ -103,6 +103,7 @@ export function GameChip(props: GameChipProps) {
       borderColor={highlight ? 'accent' : 'cardBorder'}
       background={highlight ? 'accentSoft' : undefined}
       opacity={visualOnly ? 1 : dimmed ? 0.32 : 1}
+      pointerEvents={visualOnly ? 'none' : undefined}
       springPress={!visualOnly}
       onPressIn={visualOnly ? undefined : () => {
         clearIdleTimer()
@@ -133,7 +134,7 @@ export function GameChip(props: GameChipProps) {
       }}
     >
       {cover ? (
-        <Image src={cover} width="full" height={coverHeight} fit="cover" radius={2} clip />
+        <Image src={cover} width="full" height={coverHeight} fit="cover" radius={2} clip pointerEvents={visualOnly ? 'none' : undefined} />
       ) : (
         <Box
           width="full"
@@ -142,8 +143,14 @@ export function GameChip(props: GameChipProps) {
           background={dragging ? 'accent' : 'chipBg'}
           align="center"
           justify="center"
+          pointerEvents={visualOnly ? 'none' : undefined}
         >
-          <Text text={name.slice(0, 1)} size={size === 'sm' ? 'base' : 'lg'} weight="bold" tone={dragging ? 'light' : 'muted'} />
+          <Text
+            text={name.slice(0, 1)}
+            size={size === 'sm' ? 'base' : 'lg'}
+            weight="bold"
+            tone={dragging ? 'light' : 'muted'}
+          />
         </Box>
       )}
       {showNames && (
